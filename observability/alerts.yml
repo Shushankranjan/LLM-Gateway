@@ -1,0 +1,13 @@
+groups:
+  - name: gateway
+    rules:
+      - alert: GatewayHighErrorRate
+        expr: |
+          sum(rate(gateway_requests_total{status=~"5..|stream_interrupted"}[5m]))
+          / clamp_min(sum(rate(gateway_requests_total[5m])), 0.001) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Gateway error rate exceeds 5% for five minutes
+          description: Check provider health, circuit state and Redis availability.

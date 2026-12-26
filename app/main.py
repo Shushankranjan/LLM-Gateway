@@ -1,7 +1,6 @@
 import asyncio
 import os
-import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from decimal import InvalidOperation
 from typing import Literal
@@ -11,10 +10,11 @@ import redis.asyncio as redis
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from prometheus_client import start_http_server
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from redis.exceptions import RedisError
 
-from app import budget, limits
+from app import budget, limits, metrics
 from app.auth import authenticate
 from app.config import Settings
 from app.routing import GatewayFailure, route
@@ -39,26 +39,32 @@ async def lifespan(app: FastAPI):
     app.state.redis = redis.from_url(os.getenv("REDIS_URL", "redis://redis:6379/0"),
                                      socket_connect_timeout=2, socket_timeout=2)
     app.state.http = httpx.AsyncClient(timeout=10.0)
-    yield
-    await app.state.http.aclose()
-    await app.state.redis.aclose()
+    metrics.configure_logging()
+    server, thread = start_http_server(int(os.getenv("METRICS_PORT", "8001")),
+                                       addr=os.getenv("METRICS_HOST", "127.0.0.1"),
+                                       registry=metrics.REGISTRY)
+    polling = asyncio.create_task(metrics.poll_circuits(app.state.redis, Settings.from_env()))
+    try:
+        yield
+    finally:
+        polling.cancel()
+        with suppress(asyncio.CancelledError):
+            await polling
+        await asyncio.to_thread(server.shutdown)
+        server.server_close()
+        await asyncio.to_thread(thread.join)
+        await app.state.http.aclose()
+        await app.state.redis.aclose()
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(metrics.RequestTelemetry)
 
 
 def error(request: Request, status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": {
         "code": code, "message": message, "request_id": request.state.request_id,
     }})
-
-
-@app.middleware("http")
-async def request_id(request: Request, call_next):
-    request.state.request_id = str(uuid.uuid4())
-    response = await call_next(request)
-    response.headers["X-Request-ID"] = request.state.request_id
-    return response
 
 
 @app.exception_handler(RequestValidationError)
@@ -102,6 +108,7 @@ async def chat_inner(request, settings, deadline):
         return error(request, 503, "unavailable", "Redis or key configuration is unavailable.")
     if identity is None:
         return error(request, 401, "invalid_api_key", "Invalid API key.")
+    request.state.app_name = identity.app
     try:
         body = ChatRequest.model_validate_json(await request.body())
     except ValueError:

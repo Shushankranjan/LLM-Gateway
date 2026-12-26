@@ -18,5 +18,8 @@ jobs:
           REDIS_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q redis)")
           TEST_REDIS_URL="redis://$REDIS_IP:6379/0" pytest -q
       - run: python tests/integration/compose_phase3.py
+      - run: python tests/integration/compose_phase4.py
+      - run: docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+      - run: docker compose exec -T -w /etc/prometheus prometheus promtool test rules alerts.test.yml
       - run: docker compose down -v
         if: always()

@@ -1,0 +1,29 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{app="demo",provider="primary",status="200"}'
+        values: '0+90x15'
+      - series: 'gateway_requests_total{app="demo",provider="primary",status="stream_interrupted"}'
+        values: '0+10x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GatewayHighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Gateway error rate exceeds 5% for five minutes
+              description: Check provider health, circuit state and Redis availability.
+  - interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{status="200"}'
+        values: '0+99x15'
+      - series: 'gateway_requests_total{status="503"}'
+        values: '0+1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: GatewayHighErrorRate
+        exp_alerts: []

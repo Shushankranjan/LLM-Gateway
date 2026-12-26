@@ -53,3 +53,5 @@ typing-inspection==0.4.5
     # via pydantic
 uvicorn==0.34.2
     # via llm-gateway (pyproject.toml)
+prometheus-client==0.22.1
+    # via llm-gateway (pyproject.toml)
