@@ -10,8 +10,13 @@ KEY = "test-gateway-key"
 
 
 class FakeRedis:
-    async def exists(self, name):
-        return name == "key:" + hashlib.sha256(KEY.encode()).hexdigest()
+    async def hgetall(self, name):
+        if name == "key:" + hashlib.sha256(KEY.encode()).hexdigest():
+            return {"app": "test", "rpm": "100", "budget_usd": "5"}
+        return {}
+
+    async def eval(self, *args):
+        return 1
 
     async def ping(self):
         return True

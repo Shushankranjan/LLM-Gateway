@@ -1,0 +1,6 @@
+{
+  "default": {
+    "primary": {"model": "mock-primary", "input_usd_per_million": "1", "output_usd_per_million": "2"},
+    "backup": {"model": "mock-backup", "input_usd_per_million": "1", "output_usd_per_million": "2"}
+  }
+}
