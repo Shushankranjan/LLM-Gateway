@@ -29,14 +29,14 @@ def estimate(body):
                for provider in MODELS[body.model])
 
 
-def actual_cost(body, result):
+def actual_cost(body, result, provider="primary"):
     usage = result.get("usage") if isinstance(result, dict) else None
     if not isinstance(usage, dict):
         return None
     counts = [usage.get("prompt_tokens"), usage.get("completion_tokens")]
     if any(type(value) is not int or value < 0 for value in counts):
         return None
-    return cost(body.model, "primary", *counts)
+    return cost(body.model, provider, *counts)
 
 
 async def reserve(client, name, amount, limit):

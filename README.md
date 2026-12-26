@@ -1,6 +1,6 @@
 # LLM Gateway
 
-Phase 2 adds atomic Redis rate limits, monthly budget reservations and usage reporting to the FastAPI proxy. Rate limits and monthly spend are shared by all keys for an app. Fallback and streaming remain Phase 3 work.
+Phase 3 adds two mock providers, automatic fallback, Redis circuit breakers and SSE streaming to the FastAPI gateway. Rate limits and monthly spend are shared by all keys for an app. Observability and real-provider deployment remain later phases.
 
 Limits use fixed UTC minute windows (429 with `Retry-After`). Budgets use UTC months and integer micro-dollars (402 when a reservation exceeds the budget). Requests reserve the maximum configured provider cost using UTF-8 message bytes plus 10 tokens per message and `max_tokens`, then reconcile against reported usage. Explicit provider errors release the reservation; ambiguous transport failures, missing usage and crashes retain it. Redis failures return 503. Usage includes in-flight reservations.
 
@@ -40,7 +40,38 @@ Returns `app`, UTC `month`, `budget_usd`, `spent_usd` and `remaining_usd`.
 Run the integration suite against an isolated real Redis instance:
 
 ```sh
-TEST_REDIS_URL=redis://localhost:6379/0 pytest tests/integration/test_limits.py -q
+TEST_REDIS_URL=redis://localhost:6379/0 pytest -q
 ```
 
-CI runs these tests against the Compose Redis container, including 50 concurrent requests with a one-second provider delay and budget for exactly 10 reservations. Local runs without `TEST_REDIS_URL` skip that suite. Test keys and counters use unique names and are cleaned up afterwards.
+CI runs the full suite against the Compose Redis container, then runs `python tests/integration/compose_phase3.py`. The end-to-end gates exercise both real mock services, the default 10-second timeout, the full 30-second cooldown, streaming interruption, and 50 concurrent requests with a one-second mock delay and budget for exactly 10 reservations. The Compose gate script resets mock controls and circuit state; use it only on the disposable local stack. Local pytest runs without `TEST_REDIS_URL` skip the Redis integration suites. Their keys, counters and breaker state are isolated and cleaned up afterwards.
+
+## Fallback and streaming
+
+The gateway tries primary, then backup once on timeout, connection failure, 429 or 5xx. Other provider 4xx responses return a sanitized error without fallback. `X-Provider` identifies the provider that answered. Each attempt reserves the maximum configured provider cost. An explicit failed response releases its reservation before fallback; a timed-out or truncated response retains its reservation, and backup needs a separate reservation. If there is insufficient budget for that second attempt, the gateway returns 402.
+
+Five consecutive failures open a provider circuit for 30 seconds. Redis admits one recovery trial after cooldown. Success closes the circuit; failure reopens it. Trial ownership prevents stale trial completions from changing a newer trial. A crashed or cancelled trial expires after the total request timeout.
+
+| Environment variable | Default |
+| --- | --- |
+| `PRIMARY_BASE_URL` / `BACKUP_BASE_URL` | `http://mock-primary:8000` / `http://mock-backup:8000` |
+| `PRIMARY_API_KEY` / `BACKUP_API_KEY` | Required for each enabled provider; Compose supplies mock-only values |
+| `PROVIDER_TIMEOUT_S` | 10 seconds, through the first content token for streaming |
+| `TOTAL_TIMEOUT_S` | 25 seconds across both attempts and stream generation |
+| `BREAKER_FAILURES` | 5 |
+| `BREAKER_OPEN_S` | 30 seconds |
+
+```sh
+curl -N http://localhost:8000/v1/chat/completions \
+  -H 'Authorization: Bearer YOUR_KEY' -H 'Content-Type: application/json' \
+  -d '{"model":"default","stream":true,"messages":[{"role":"user","content":"Hello"}]}'
+```
+
+Streaming requests ask the provider for usage. Before the first content token, fallback discards buffered metadata from the failed attempt. After content starts, a truncated stream or deadline produces an `event: error` with code `stream_interrupted` and the request ID, with no backup content or successful `[DONE]` marker. Successful streams end with `data: [DONE]` after usage is reconciled. Missing usage retains the full reservation.
+
+Each mock has an internal `POST /_control` accepting `mode` (`ok`, `error500`, `error429`, `stall`, `cut_stream`) and optional `delay_ms`; `GET /_control` reports the mode and call count. Changing the mode resets the count. These controls are not exposed on host ports. For example:
+
+```sh
+docker compose exec gateway python -c 'import httpx; httpx.post("http://mock-primary:8000/_control", json={"mode":"error500"}).raise_for_status()'
+# Send a chat request: X-Provider will be backup.
+docker compose exec gateway python -c 'import httpx; httpx.post("http://mock-primary:8000/_control", json={"mode":"ok"}).raise_for_status()'
+```

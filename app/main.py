@@ -1,3 +1,4 @@
+import asyncio
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -15,6 +16,8 @@ from redis.exceptions import RedisError
 
 from app import budget, limits
 from app.auth import authenticate
+from app.config import Settings
+from app.routing import GatewayFailure, route
 
 
 class Message(BaseModel):
@@ -28,12 +31,13 @@ class ChatRequest(BaseModel):
     model: Literal["default"] = "default"
     messages: list[Message] = Field(min_length=1)
     max_tokens: int = Field(default=512, ge=1, le=2048, strict=True)
-    stream: Literal[False] = False  # Streaming is implemented in phase 3.
+    stream: bool = Field(default=False, strict=True)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.redis = redis.from_url(os.getenv("REDIS_URL", "redis://redis:6379/0"))
+    app.state.redis = redis.from_url(os.getenv("REDIS_URL", "redis://redis:6379/0"),
+                                     socket_connect_timeout=2, socket_timeout=2)
     app.state.http = httpx.AsyncClient(timeout=10.0)
     yield
     await app.state.http.aclose()
@@ -79,6 +83,20 @@ async def ready(request: Request):
 @app.post("/v1/chat/completions")
 async def chat(request: Request):
     try:
+        settings = Settings.from_env()
+        deadline = asyncio.get_running_loop().time() + settings.total_timeout
+        async with asyncio.timeout_at(deadline):
+            return await chat_inner(request, settings, deadline)
+    except GatewayFailure as exc:
+        return error(request, exc.status, exc.code, exc.message)
+    except (RedisError, TimeoutError):
+        return error(request, 503, "unavailable", "Request timed out or Redis is unavailable.")
+    except ValueError:
+        return error(request, 503, "unavailable", "Gateway configuration is invalid.")
+
+
+async def chat_inner(request, settings, deadline):
+    try:
         identity = await authenticate(request)
     except (RedisError, ValueError, KeyError, InvalidOperation):
         return error(request, 503, "unavailable", "Redis or key configuration is unavailable.")
@@ -88,8 +106,7 @@ async def chat(request: Request):
         body = ChatRequest.model_validate_json(await request.body())
     except ValueError:
         return error(request, 400, "invalid_request", "Invalid request body.")
-    provider_key = os.getenv("PRIMARY_API_KEY")
-    if not provider_key:
+    if not any(os.getenv(f"{name}_API_KEY") for name in ("PRIMARY", "BACKUP")):
         return error(request, 503, "unavailable", "Provider is not configured.")
     now = datetime.now(timezone.utc)
     spend_key = f"spend:{identity.app}:{now:%Y-%m}"
@@ -99,37 +116,9 @@ async def chat(request: Request):
             response = error(request, 429, "rate_limit_exceeded", "Rate limit exceeded.")
             response.headers["Retry-After"] = str(60 - int(now.timestamp()) % 60)
             return response
-        if not await budget.reserve(request.app.state.redis, spend_key, reserved, identity.budget):
-            return error(request, 402, "budget_exhausted", "Monthly budget exhausted.")
     except RedisError:
         return error(request, 503, "unavailable", "Redis is unavailable.")
-    payload = body.model_dump()
-    payload["model"] = budget.MODELS[body.model]["primary"]["model"]
-    base_url = os.getenv("PRIMARY_BASE_URL", "http://mock-primary:8000").rstrip("/")
-    try:
-        response = await request.app.state.http.post(
-            f"{base_url}/v1/chat/completions", json=payload,
-            headers={"Authorization": f"Bearer {provider_key}"},
-        )
-        response.raise_for_status()
-        result = response.json()
-    except (httpx.HTTPStatusError, httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
-        # Explicit rejection or failure before sending: nothing was billed.
-        try:
-            await budget.settle(request.app.state.redis, spend_key, reserved, 0)
-        except RedisError:
-            return error(request, 503, "unavailable", "Redis is unavailable.")
-        return error(request, 503, "provider_unavailable", "Provider is unavailable.")
-    except (httpx.HTTPError, ValueError):
-        # Ambiguous transport failures or malformed success responses may be billed.
-        return error(request, 503, "provider_unavailable", "Provider is unavailable.")
-    actual = budget.actual_cost(body, result)
-    if actual is not None:
-        try:
-            await budget.settle(request.app.state.redis, spend_key, reserved, actual)
-        except RedisError:
-            return error(request, 503, "unavailable", "Redis is unavailable.")
-    return JSONResponse(content=result, headers={"X-Provider": "primary"})
+    return await route(request, body, identity, spend_key, reserved, settings, deadline)
 
 
 @app.get("/v1/usage")

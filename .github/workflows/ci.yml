@@ -13,9 +13,10 @@ jobs:
       - run: pytest
       - run: docker compose up --build --wait
       - run: python tests/integration/compose_smoke.py
-      - name: Phase 2 tests against the Redis container
+      - name: Limits, fallback and streaming tests against Redis
         run: |
           REDIS_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q redis)")
-          TEST_REDIS_URL="redis://$REDIS_IP:6379/0" pytest tests/integration/test_limits.py -q
+          TEST_REDIS_URL="redis://$REDIS_IP:6379/0" pytest -q
+      - run: python tests/integration/compose_phase3.py
       - run: docker compose down -v
         if: always()
