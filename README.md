@@ -1,6 +1,6 @@
 # LLM Gateway
 
-Phase 4 adds Prometheus metrics, structured request logs, a provisioned Grafana dashboard and a high-error-rate alert. The gateway supports two mock providers, fallback, Redis circuit breakers and SSE streaming. Rate limits and monthly spend are shared by all keys for an app. Phase 5 deployment preparation is now available; cloud deployment and teardown gates remain pending.
+Phase 4 adds Prometheus metrics, structured request logs, a provisioned Grafana dashboard and a high-error-rate alert. The gateway supports two providers, fallback, Redis circuit breakers and SSE streaming. Rate limits and monthly spend are shared by all keys for an app. Phase 5 is deployed on AWS ECS Fargate in `us-east-1` behind an owner-IP-restricted ALB; teardown remains pending owner instruction.
 
 Limits use fixed UTC minute windows (429 with `Retry-After`). Budgets use UTC months and integer micro-dollars (402 when a reservation exceeds the budget). Requests reserve the maximum configured provider cost using UTF-8 message bytes plus 10 tokens per message and `max_tokens`, then reconcile against reported usage. Explicit provider errors release the reservation; ambiguous transport failures, missing usage and crashes retain it. Redis failures return 503. Usage includes in-flight reservations.
 
@@ -103,14 +103,18 @@ docker compose exec -T -w /etc/prometheus prometheus promtool test rules alerts.
 CI runs these gates plus real-Redis tests for exact counts across 20 requests, fallback, interrupted streams, missing usage, budget/rate rejection and log privacy.
 
 
-## Phase 5 deployment preparation
+## Phase 5 deployment
 
-Terraform modules, protected deployment workflow, a deployment smoke test, and a
-five-minute k6 load gate are included. See [infrastructure setup](infra/README.md),
-[operations and rollback](docs/runbook.md), and [confirmed owner inputs](docs/deployment-inputs.md).
-The selected region is **us-east-1**, overriding the original PRD.
-Pull requests run mocked Terraform plans; actual AWS deployment requires bootstrap
-resources, the owner's provider configuration and production-environment approval.
+Deployed to AWS ECS Fargate in **us-east-1** (overriding the original PRD region) via Terraform and the protected `Deploy` GitHub Actions workflow using an ephemeral self-hosted runner (`gateway-deploy`).
+
+- Latest successful deploy: workflow run `52791038349` (job `163424207939`, ECS task definition `llm-gateway:2`).
+- See [infrastructure setup](infra/README.md), [operations and rollback](docs/runbook.md), and [confirmed owner inputs](docs/deployment-inputs.md).
+- Pull requests run mocked Terraform plans; production deploys run through the `production` environment and update ECS images by immutable commit SHA.
+- Clean up the temporary local runner container and named volumes when no longer needed (this does not destroy the AWS deployment):
+
+```sh
+docker compose -f scripts/runner/compose.yaml down -v
+```
 
 ```mermaid
 flowchart LR

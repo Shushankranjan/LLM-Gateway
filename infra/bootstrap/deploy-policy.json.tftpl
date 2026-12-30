@@ -219,6 +219,19 @@
       }
     },
     {
+      "Sid": "EcsDeregister",
+      "Effect": "Allow",
+      "Action": [
+        "ecs:DeregisterTaskDefinition"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
+    },
+    {
       "Sid": "EcsManage",
       "Effect": "Allow",
       "Action": [
@@ -230,8 +243,7 @@
         "ecs:UpdateService",
         "ecs:DeleteService",
         "ecs:TagResource",
-        "ecs:UntagResource",
-        "ecs:DeregisterTaskDefinition"
+        "ecs:UntagResource"
       ],
       "Resource": [
         "arn:aws:ecs:us-east-1:${account_id}:cluster/llm-gateway",
