@@ -11,9 +11,9 @@ production environment variables. Do not commit those values or secret values.
 `infra/terraform.tfvars.example` contains placeholders only.
 
 Provider configuration:
-- Primary: Google Gemini, `gemini-2.5-flash-lite`, using
+- Primary: Google Gemini, `gemini-3.5-flash-lite`, using
   `https://generativelanguage.googleapis.com/v1beta/openai/`.
-  Text prices: USD 0.10 input and USD 0.40 output per million tokens.
+  Text prices: USD 0.30 input and USD 2.50 output per million tokens.
 - Backup: OpenRouter, `google/gemma-4-31b-it:free`, using
   `https://openrouter.ai/api/v1`. The catalog lists zero text-token prices;
   free-provider rate limits still apply. The owner approved this replacement

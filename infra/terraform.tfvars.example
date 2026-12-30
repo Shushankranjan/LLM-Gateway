@@ -6,8 +6,8 @@ image_tag          = "0123456789012345678901234567890123456789"
 certificate_arn    = "" # Optional ACM certificate in us-east-1.
 grafana_password_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:grafana-example"
 primary = {
-  base_url = "https://generativelanguage.googleapis.com/v1beta/openai/", model = "gemini-2.5-flash-lite"
-  input_price = "0.10", output_price = "0.40" # Text USD/million, recheck before deploy.
+  base_url = "https://generativelanguage.googleapis.com/v1beta/openai/", model = "gemini-3.5-flash-lite"
+  input_price = "0.30", output_price = "2.50" # Text USD/million, recheck before deploy.
   secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:primary-example"
 }
 backup = {
