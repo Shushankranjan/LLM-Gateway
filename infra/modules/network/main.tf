@@ -54,14 +54,16 @@ resource "aws_security_group" "task" {
       security_groups = [aws_security_group.alb.id]
     }
   }
-  # Provider APIs, ECR and AWS APIs require outbound HTTPS with changing IP addresses.
-  # trivy:ignore:AVD-AWS-0104
-  egress {
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
+}
+# Provider APIs, ECR and AWS APIs require outbound HTTPS with changing IP addresses.
+# trivy:ignore:AVD-AWS-0104
+resource "aws_security_group_rule" "task_https" {
+  type              = "egress"
+  security_group_id = aws_security_group.task.id
+  protocol          = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_blocks       = ["0.0.0.0/0"]
 }
 resource "aws_security_group" "redis" {
   name   = "${var.name}-redis"

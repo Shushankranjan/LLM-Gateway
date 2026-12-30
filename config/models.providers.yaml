@@ -1,9 +1,9 @@
 {
   "default": {
     "primary": {
-      "model": "gemini-2.5-flash-lite",
-      "input_usd_per_million": "0.10",
-      "output_usd_per_million": "0.40"
+      "model": "gemini-3.5-flash-lite",
+      "input_usd_per_million": "0.30",
+      "output_usd_per_million": "2.50"
     },
     "backup": {
       "model": "google/gemma-4-31b-it:free",
