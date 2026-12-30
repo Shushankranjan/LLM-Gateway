@@ -54,7 +54,9 @@ repositories. The runtime task role only supports ECS Exec administration.
 
 GitHub environment `production` requires owner review and permits only `main`.
 For this single-owner temporary demo, self-review is allowed so the owner can
-approve their own deployment; an independent reviewer is not available. Configure these variables:
+approve their own deployment; an independent reviewer is not available. Configure the account, role, state bucket and input JSON as environment
+**secrets**, so account-specific metadata is masked from public workflow logs.
+`GATEWAY_URL` may remain an environment variable:
 
 | Variable | Value |
 | --- | --- |
