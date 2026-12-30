@@ -44,6 +44,7 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.11.4'
+          terraform_wrapper: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -51,8 +52,11 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
-          allowed-account-ids: ${{ secrets.AWS_ACCOUNT_ID }}
           mask-aws-account-id: true
+      - name: Verify deployment account
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$AWS_ACCOUNT_ID"
       - name: Prepare explicit non-secret configuration
         run: |
           python - <<'PY'
