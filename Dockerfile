@@ -7,3 +7,5 @@ COPY app app
 COPY mock mock
 COPY scripts scripts
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+
+USER 10001:10001

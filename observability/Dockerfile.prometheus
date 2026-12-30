@@ -1,0 +1,5 @@
+FROM prom/prometheus:v3.3.0
+COPY observability/prometheus.ecs.yml /etc/prometheus/prometheus.yml
+COPY observability/alerts.yml /etc/prometheus/alerts.yml
+
+USER 65534

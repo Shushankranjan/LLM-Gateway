@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -91,12 +92,19 @@ class Provider:
 
     def request(self, body):
         base = os.getenv(f"{self.name.upper()}_BASE_URL", f"http://mock-{self.name}:8000")
+        parsed = urlsplit(base)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or (
+            parsed.username or parsed.password or parsed.query or parsed.fragment
+        ):
+            raise ValueError("Invalid provider base URL")
+        # Root URLs retain the original /v1 convention; explicit API paths are preserved.
+        api_base = base.rstrip("/") if parsed.path.strip("/") else base.rstrip("/") + "/v1"
         payload = body.model_dump()
         payload["model"] = MODELS[body.model][self.name]["model"]
         if body.stream:
             payload["stream_options"] = {"include_usage": True}
         return self.client.build_request(
-            "POST", f"{base.rstrip('/')}/v1/chat/completions", json=payload,
+            "POST", f"{api_base}/chat/completions", json=payload,
             headers={"Authorization": f"Bearer {self.key}"}, timeout=None)
 
     async def complete(self, body, timeout):

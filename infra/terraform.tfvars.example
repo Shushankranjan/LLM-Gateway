@@ -1,0 +1,17 @@
+# Copy to a gitignored *.tfvars file. Never put secret VALUES here.
+owner_cidr         = "192.0.2.1/32"
+monthly_budget_usd = 10 # Alert for a $10 total test session; not a spending cap.
+alert_email        = "owner@example.com"
+image_tag          = "0123456789012345678901234567890123456789"
+certificate_arn    = "" # Optional ACM certificate in us-east-1.
+grafana_password_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:grafana-example"
+primary = {
+  base_url = "https://generativelanguage.googleapis.com/v1beta/openai/", model = "gemini-2.5-flash-lite"
+  input_price = "0.10", output_price = "0.40" # Text USD/million, recheck before deploy.
+  secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:primary-example"
+}
+backup = {
+  base_url = "https://openrouter.ai/api/v1", model = "google/gemma-4-31b-it:free"
+  input_price = "0", output_price = "0"
+  secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:backup-example"
+}

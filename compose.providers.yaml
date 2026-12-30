@@ -1,0 +1,11 @@
+# Explicit opt-in to real providers; default compose.yaml continues using mocks.
+# Run: docker compose -f compose.yaml -f compose.providers.yaml up --build --wait
+services:
+  gateway:
+    environment:
+      PRIMARY_BASE_URL: https://generativelanguage.googleapis.com/v1beta/openai/
+      PRIMARY_API_KEY: ${PRIMARY_API_KEY:?Set PRIMARY_API_KEY in .env}
+      BACKUP_BASE_URL: https://openrouter.ai/api/v1
+      BACKUP_API_KEY: ${BACKUP_API_KEY:?Set BACKUP_API_KEY in .env}
+    volumes:
+      - ./config/models.providers.yaml:/service/config/models.yaml:ro,z

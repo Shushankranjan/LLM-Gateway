@@ -1,0 +1,109 @@
+name: Deploy
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Previously published full commit SHA for rollback'
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    # A dedicated runner with the owner's static egress IP reaches the restricted ALB.
+    # Never run pull-request jobs on this runner.
+    runs-on: [self-hosted, linux, gateway-deploy]
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-east-1
+      TF_IN_AUTOMATION: 'true'
+      IMAGE_TAG: ${{ inputs.image_tag || github.event.workflow_run.head_sha }}
+      TF_INPUTS: ${{ secrets.TF_INPUTS_JSON }}
+      STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+      GATEWAY_URL: ${{ vars.GATEWAY_URL }}
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.11.4'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          allowed-account-ids: ${{ secrets.AWS_ACCOUNT_ID }}
+          mask-aws-account-id: true
+      - name: Prepare explicit non-secret configuration
+        run: |
+          python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          assert re.fullmatch(r'[0-9a-f]{40}', os.environ['IMAGE_TAG'])
+          config = json.loads(os.environ['TF_INPUTS'])
+          for value in [os.environ['STATE_BUCKET'], config['owner_cidr'],
+                        config['owner_cidr'].split('/')[0], config['alert_email'],
+                        config['grafana_password_secret_arn'],
+                        config['primary']['secret_arn'], config['backup']['secret_arn']]:
+              print('::add-mask::' + value)
+          config['image_tag'] = os.environ['IMAGE_TAG']
+          Path('infra/deploy.auto.tfvars.json').write_text(json.dumps(config))
+          PY
+      - name: Build and publish immutable images
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          REGISTRY="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          NAME=$(python -c 'import json; print(json.load(open("infra/deploy.auto.tfvars.json")).get("name", "llm-gateway"))')
+          for COMPONENT in gateway prometheus grafana; do
+            DOCKERFILE="observability/Dockerfile.$COMPONENT"
+            if [ "$COMPONENT" = gateway ]; then DOCKERFILE=Dockerfile; fi
+            IMAGE="$REGISTRY/$NAME/$COMPONENT:$IMAGE_TAG"
+            if ! aws ecr describe-images --repository-name "$NAME/$COMPONENT" --image-ids "imageTag=$IMAGE_TAG" >/dev/null 2>&1; then
+              docker build --platform linux/amd64 -f "$DOCKERFILE" -t "$IMAGE" .
+              docker push "$IMAGE"
+            fi
+          done
+      - name: Plan and deploy
+        run: |
+          set -euo pipefail
+          terraform -chdir=infra init -input=false -lockfile=readonly \
+            -backend-config="bucket=$STATE_BUCKET" -backend-config="key=gateway/terraform.tfstate" \
+            -backend-config="region=us-east-1" -backend-config="encrypt=true" -backend-config="use_lockfile=true"
+          terraform -chdir=infra plan -input=false -out=deploy.tfplan
+          terraform -chdir=infra apply -input=false deploy.tfplan
+      - name: Smoke test through the restricted load balancer
+        run: |
+          set -euo pipefail
+          if [ -z "$GATEWAY_URL" ]; then
+            export GATEWAY_URL=$(terraform -chdir=infra output -raw gateway_url)
+          fi
+          python -m venv .deploy-venv
+          .deploy-venv/bin/pip install -r requirements.lock
+          .deploy-venv/bin/python scripts/deploy_smoke.py
+      - name: Remove runner credentials and temporary files
+        if: always()
+        run: |
+          docker logout "$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com" || true
+          rm -f infra/deploy.auto.tfvars.json infra/deploy.tfplan
+          rm -rf .deploy-venv
