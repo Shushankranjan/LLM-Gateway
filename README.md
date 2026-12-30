@@ -1,6 +1,6 @@
 # LLM Gateway
 
-Phase 4 adds Prometheus metrics, structured request logs, a provisioned Grafana dashboard and a high-error-rate alert. The gateway supports two mock providers, fallback, Redis circuit breakers and SSE streaming. Rate limits and monthly spend are shared by all keys for an app. Real-provider deployment remains Phase 5.
+Phase 4 adds Prometheus metrics, structured request logs, a provisioned Grafana dashboard and a high-error-rate alert. The gateway supports two mock providers, fallback, Redis circuit breakers and SSE streaming. Rate limits and monthly spend are shared by all keys for an app. Phase 5 deployment preparation is now available; cloud deployment and teardown gates remain pending.
 
 Limits use fixed UTC minute windows (429 with `Retry-After`). Budgets use UTC months and integer micro-dollars (402 when a reservation exceeds the budget). Requests reserve the maximum configured provider cost using UTF-8 message bytes plus 10 tokens per message and `max_tokens`, then reconcile against reported usage. Explicit provider errors release the reservation; ambiguous transport failures, missing usage and crashes retain it. Redis failures return 503. Usage includes in-flight reservations.
 
@@ -101,3 +101,29 @@ docker compose exec -T -w /etc/prometheus prometheus promtool test rules alerts.
 ```
 
 CI runs these gates plus real-Redis tests for exact counts across 20 requests, fallback, interrupted streams, missing usage, budget/rate rejection and log privacy.
+
+
+## Phase 5 deployment preparation
+
+Terraform modules, protected deployment workflow, a deployment smoke test, and a
+five-minute k6 load gate are included. See [infrastructure setup](infra/README.md),
+[operations and rollback](docs/runbook.md), and [confirmed owner inputs](docs/deployment-inputs.md).
+The selected region is **us-east-1**, overriding the original PRD.
+Pull requests run mocked Terraform plans; actual AWS deployment requires bootstrap
+resources, the owner's provider configuration and production-environment approval.
+
+```mermaid
+flowchart LR
+  App[App with gateway key] --> ALB[Owner-IP-restricted ALB]
+  ALB --> Gateway[FastAPI on Fargate]
+  Gateway --> Redis[Redis: limits, budgets, breakers]
+  Gateway --> Primary[Primary provider]
+  Gateway --> Backup[Backup provider]
+  Gateway --> Prometheus[Prometheus sidecar]
+  Prometheus --> Grafana[Grafana sidecar]
+```
+
+This gateway implements the deliberately small two-provider scope in the PRD.
+LiteLLM is a broader alternative; this project emphasizes explicit reservation,
+fallback and failure behavior with mock-driven acceptance gates. It is not a
+feature-compatible replacement for LiteLLM.

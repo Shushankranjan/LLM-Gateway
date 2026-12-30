@@ -1,0 +1,6 @@
+FROM grafana/grafana-oss@sha256:5dad0df181cb644a14e13617b913b261a54f7d4fd4510721dba420929f35bea2
+COPY observability/grafana/provisioning/dashboards /etc/grafana/provisioning/dashboards
+COPY observability/grafana/dashboards /var/lib/grafana/dashboards
+COPY observability/grafana/prometheus.ecs.yml /etc/grafana/provisioning/datasources/prometheus.yml
+
+USER 472

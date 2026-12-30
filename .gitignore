@@ -4,3 +4,13 @@ __pycache__/
 .ruff_cache/
 *.pyc
 .env
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+backend.hcl
+artifacts/
+.deploy-venv/

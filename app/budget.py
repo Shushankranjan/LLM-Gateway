@@ -1,10 +1,29 @@
 """Integer micro-dollar accounting; JSON is used as a dependency-free YAML subset."""
 import json
+import os
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-MODELS = json.loads((ROOT.parent / "config/models.yaml").read_text())
+def load_models():
+    source = os.getenv("MODELS_JSON") or (ROOT.parent / "config/models.yaml").read_text()
+    try:
+        models = json.loads(source)
+        if set(models) != {"default"} or set(models["default"]) != {"primary", "backup"}:
+            raise ValueError
+        for provider in models["default"].values():
+            if not isinstance(provider["model"], str) or not provider["model"].strip():
+                raise ValueError
+            for field in ("input_usd_per_million", "output_usd_per_million"):
+                price = Decimal(provider[field])
+                if not price.is_finite() or price < 0:
+                    raise ValueError
+    except (ValueError, TypeError, KeyError, ArithmeticError):
+        raise ValueError("Invalid model configuration") from None
+    return models
+
+
+MODELS = load_models()
 RESERVE = (ROOT / "lua/reserve.lua").read_text()
 SETTLE = (ROOT / "lua/settle.lua").read_text()
 

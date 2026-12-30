@@ -1,5 +1,7 @@
 name: CI
-on: [push, pull_request]
+on: [push, pull_request, workflow_call]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -21,5 +23,35 @@ jobs:
       - run: python tests/integration/compose_phase4.py
       - run: docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
       - run: docker compose exec -T -w /etc/prometheus prometheus promtool test rules alerts.test.yml
+      - run: python tests/load/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: load-results
+          path: artifacts/
       - run: docker compose down -v
         if: always()
+
+  infrastructure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.11.4'
+      - run: terraform -chdir=infra fmt -check -recursive
+      - run: terraform -chdir=infra init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir=infra validate
+      - run: terraform -chdir=infra/bootstrap init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir=infra/bootstrap validate
+      - name: Terraform plans with mocked AWS (including fork pull requests)
+        run: terraform -chdir=infra test
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan repository for secrets and infrastructure misconfiguration
+        run: >-
+          docker run --rm -v "$PWD:/src:ro" aquasec/trivy:0.61.1
+          fs --scanners secret,misconfig --severity HIGH,CRITICAL --exit-code 1
+          --skip-dirs .git,.venv,.terraform --skip-files "**/*.tfplan" /src

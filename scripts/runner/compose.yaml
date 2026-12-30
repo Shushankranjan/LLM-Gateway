@@ -1,0 +1,33 @@
+name: llm-gateway-runner
+services:
+  docker:
+    image: docker:28-dind
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+    volumes:
+      - client-certs:/certs/client:z
+      - docker-data:/var/lib/docker
+      - runner-work:/runner-work:z
+    healthcheck:
+      test: [CMD, docker, info]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  runner:
+    build: .
+    environment:
+      DOCKER_HOST: tcp://docker:2376
+      DOCKER_TLS_VERIFY: '1'
+      DOCKER_CERT_PATH: /certs/client
+      AWS_EC2_METADATA_DISABLED: 'true'
+    volumes:
+      - client-certs:/certs/client:ro,z
+      - runner-work:/runner-work:z
+    depends_on:
+      docker:
+        condition: service_healthy
+volumes:
+  client-certs:
+  docker-data:
+  runner-work:
